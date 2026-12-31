@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   Ban,
   Check,
+  Crown,
   Edit3,
   Phone,
   Plus,
@@ -19,6 +20,7 @@ import {
 } from '../data/floorPlan';
 import { FamilySide, FloorId, Guest, RoomConfig } from '../types';
 import {
+  getEffectiveCapacity,
   getGuestHeadcount,
   getRoomOccupancy,
   getRoomStatus,
@@ -113,9 +115,12 @@ export function RoomDrawer({
   if (!room) return null;
 
   const occupancy = getRoomOccupancy(roomGuests, room.roomNumber);
+  const extraCots = Math.max(0, room.extraCots || 0);
+  const maxExtraCots = Math.max(0, room.maxExtraCots ?? 2);
+  const effectiveCap = getEffectiveCapacity(room);
   const status = getRoomStatus(room, occupancy);
-  const availableCap = Math.max(0, room.maxCapacity - occupancy);
-  const isOverCapacity = !room.isBlocked && occupancy > room.maxCapacity;
+  const availableCap = Math.max(0, effectiveCap - occupancy);
+  const isOverCapacity = !room.isBlocked && occupancy > effectiveCap;
 
   const allCategories = Array.from(
     new Set([...DEFAULT_ROOM_CATEGORIES, ...customCategories, room.category])
@@ -231,7 +236,12 @@ export function RoomDrawer({
               </span>
             </div>
             <p className="mt-0.5 text-xs text-[#6F6A61]">
-              {getFloorName(room.floor)} · {occupancy} of {room.maxCapacity} beds occupied
+              {getFloorName(room.floor)} · {occupancy} of {effectiveCap} occupied
+              {extraCots > 0
+                ? ` (${room.maxCapacity} normal + ${extraCots} extra ${
+                    extraCots === 1 ? 'cot' : 'cots'
+                  })`
+                : ''}
               {!room.isBlocked && availableCap > 0
                 ? ` · ${availableCap} available`
                 : ''}
@@ -256,8 +266,9 @@ export function RoomDrawer({
                 <p className="font-semibold">Room Capacity Exceeded</p>
                 <p className="mt-0.5 text-xs text-[#B91C1C]">
                   This room currently has {occupancy} guests (including accompanying
-                  people), which exceeds its maximum capacity of {room.maxCapacity}.
-                  Consider increasing capacity or moving a guest to another room.
+                  people), which exceeds its effective capacity of {effectiveCap} (
+                  {room.maxCapacity} normal + {extraCots} extra cots). Add an extra
+                  cot or move a guest to another room.
                 </p>
               </div>
             </div>
@@ -455,6 +466,71 @@ export function RoomDrawer({
               </div>
             </div>
 
+            {/* Extra Cots & Effective Capacity */}
+            <div className="grid grid-cols-1 gap-3 rounded-xl border border-[#E5DEC9] bg-white p-3 sm:grid-cols-3">
+              <div>
+                <label className="mb-1 block text-[11px] font-medium text-[#57524A]">
+                  Extra Cots Used
+                </label>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onUpdateRoom(room.roomNumber, {
+                        extraCots: Math.max(0, extraCots - 1),
+                      })
+                    }
+                    className="flex h-8 w-8 items-center justify-center rounded-lg border border-[#DDD4C3] bg-[#FAF7F2] text-sm font-semibold hover:bg-[#F2ECE1]"
+                  >
+                    -
+                  </button>
+                  <span className="w-8 text-center text-sm font-bold text-[#1F2421]">
+                    {extraCots}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onUpdateRoom(room.roomNumber, {
+                        extraCots: Math.min(maxExtraCots, extraCots + 1),
+                      })
+                    }
+                    disabled={extraCots >= maxExtraCots}
+                    className="flex h-8 w-8 items-center justify-center rounded-lg border border-[#DDD4C3] bg-[#FAF7F2] text-sm font-semibold hover:bg-[#F2ECE1] disabled:opacity-40"
+                  >
+                    +
+                  </button>
+                </div>
+              </div>
+
+              <div>
+                <label className="mb-1 block text-[11px] font-medium text-[#57524A]">
+                  Max Extra Cots Allowed
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  max={6}
+                  value={maxExtraCots}
+                  onChange={(e) => {
+                    const nextMax = Math.max(0, Number(e.target.value) || 0);
+                    onUpdateRoom(room.roomNumber, {
+                      maxExtraCots: nextMax,
+                      extraCots: Math.min(extraCots, nextMax),
+                    });
+                  }}
+                  className="h-8 w-full rounded-lg border border-[#DDD4C3] bg-[#FAF7F2] px-2.5 text-center text-sm font-semibold focus:border-[#1F513F] focus:outline-none"
+                />
+              </div>
+
+              <div className="flex flex-col justify-center rounded-lg bg-[#FAF7F2] px-3 py-1.5">
+                <span className="text-[11px] text-[#7A7367]">Effective Capacity</span>
+                <span className="text-sm font-bold text-[#1F513F]">
+                  {effectiveCap} ({room.maxCapacity} + {extraCots} cot
+                  {extraCots === 1 ? '' : 's'})
+                </span>
+              </div>
+            </div>
+
             <div>
               <label className="mb-1 block text-xs font-medium text-[#57524A]">
                 Room Notes
@@ -615,6 +691,12 @@ export function RoomDrawer({
                           <span className="font-semibold text-[#1F2421]">
                             {guest.fullName}
                           </span>
+                          {guest.isRoomHead && (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-[#C69C46]/20 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-[#7A5912]">
+                              <Crown className="h-2.5 w-2.5" />
+                              Room Head
+                            </span>
+                          )}
                           <span
                             className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide ${
                               guest.side === 'bride'

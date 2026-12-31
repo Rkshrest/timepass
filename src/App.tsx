@@ -14,18 +14,34 @@ import {
 } from 'lucide-react';
 import { AddRoomModal } from './components/AddRoomModal';
 import { AllRoomsView } from './components/AllRoomsView';
+import { AutoAllocateModal } from './components/AutoAllocateModal';
 import { BackupModal } from './components/BackupModal';
 import { ConfirmDialog } from './components/ConfirmDialog';
 import { ExportModal } from './components/ExportModal';
 import { FloorPlanView } from './components/FloorPlanView';
 import { GuestDirectoryView } from './components/GuestDirectoryView';
+import {
+  ManualAllocateModal,
+  ManualRoomSplit,
+} from './components/ManualAllocateModal';
 import { RoomDrawer } from './components/RoomDrawer';
+import { RoughEntryModal } from './components/RoughEntryModal';
+import { RoughPlannerView } from './components/RoughPlannerView';
 import {
   createInitialRooms,
   getSortedRoomNumbers,
   ORIGINAL_ROOM_NUMBERS,
 } from './data/floorPlan';
-import { AppBackupData, FamilySide, FloorId, Guest, RoomConfig } from './types';
+import {
+  AppBackupData,
+  FamilySide,
+  FloorId,
+  Guest,
+  RoomConfig,
+  RoughEntry,
+  RoughPriority,
+} from './types';
+import { AutoSuggestion } from './utils/autoAllocator';
 import {
   createDemoData,
   getGuestHeadcount,
@@ -40,7 +56,13 @@ import {
   saveToLocalStorage,
 } from './utils/storage';
 
-type ActiveTab = 'floorplan' | 'all_rooms' | 'bride' | 'groom' | 'all_guests';
+type ActiveTab =
+  | 'floorplan'
+  | 'all_rooms'
+  | 'rough_planner'
+  | 'bride'
+  | 'groom'
+  | 'all_guests';
 
 function loadInitialState(): PersistedState & { hadLocalData: boolean } {
   const saved = loadFromLocalStorage();
@@ -52,6 +74,7 @@ function loadInitialState(): PersistedState & { hadLocalData: boolean } {
     guests: [],
     customCategories: [],
     deletedRooms: [],
+    roughEntries: [],
     hadLocalData: false,
   };
 }
@@ -66,6 +89,9 @@ export function App() {
   const [deletedRooms, setDeletedRooms] = useState<string[]>(
     initial.deletedRooms
   );
+  const [roughEntries, setRoughEntries] = useState<RoughEntry[]>(
+    initial.roughEntries
+  );
 
   const [activeTab, setActiveTab] = useState<ActiveTab>('floorplan');
   const [activeFloor, setActiveFloor] = useState<FloorId>('ground');
@@ -73,6 +99,13 @@ export function App() {
   const [showAddRoomModal, setShowAddRoomModal] = useState(false);
   const [showBackupModal, setShowBackupModal] = useState(false);
   const [showExportModal, setShowExportModal] = useState(false);
+  const [showRoughEntryModal, setShowRoughEntryModal] = useState(false);
+  const [editingRoughEntry, setEditingRoughEntry] = useState<RoughEntry | null>(
+    null
+  );
+  const [manualAllocateEntry, setManualAllocateEntry] =
+    useState<RoughEntry | null>(null);
+  const [showAutoAllocateModal, setShowAutoAllocateModal] = useState(false);
   const [globalSearch, setGlobalSearch] = useState('');
   const [saveIndicator, setSaveIndicator] = useState<'saved' | 'saving' | 'error'>(
     'saved'
@@ -107,11 +140,18 @@ export function App() {
     async function checkIndexedDB() {
       if (!initial.hadLocalData) {
         const idbState = await loadFromIndexedDB();
-        if (!cancelled && idbState && (idbState.guests.length > 0 || idbState.deletedRooms.length > 0)) {
+        if (
+          !cancelled &&
+          idbState &&
+          (idbState.guests.length > 0 ||
+            idbState.deletedRooms.length > 0 ||
+            idbState.roughEntries.length > 0)
+        ) {
           setRooms(idbState.rooms);
           setGuests(idbState.guests);
           setCustomCategories(idbState.customCategories);
           setDeletedRooms(idbState.deletedRooms);
+          setRoughEntries(idbState.roughEntries);
           setLastSavedAt(idbState.updatedAt ?? null);
         }
       }
@@ -132,6 +172,7 @@ export function App() {
       guests,
       customCategories,
       deletedRooms,
+      roughEntries,
     };
     const res = saveToLocalStorage(payload);
     if (res.ok) {
@@ -144,7 +185,7 @@ export function App() {
       setStorageError(res.error);
       setSaveIndicator('error');
     }
-  }, [rooms, guests, customCategories, deletedRooms]);
+  }, [rooms, guests, customCategories, deletedRooms, roughEntries]);
 
   const showToast = (msg: string) => {
     setToastMessage(msg);
@@ -468,6 +509,7 @@ export function App() {
         setGuests([]);
         setCustomCategories([]);
         setDeletedRooms([]);
+        setRoughEntries([]);
         setSelectedRoomNumber(null);
         setActiveFloor('ground');
         setConfirmState((s) => ({ ...s, open: false }));
@@ -485,6 +527,7 @@ export function App() {
       guests,
       customCategories,
       deletedRooms,
+      roughEntries,
     };
     const blob = new Blob([JSON.stringify(backup, null, 2)], {
       type: 'application/json',
@@ -503,8 +546,309 @@ export function App() {
     setGuests(data.guests);
     setCustomCategories(data.customCategories);
     setDeletedRooms(data.deletedRooms ?? []);
+    setRoughEntries(data.roughEntries ?? []);
     setSelectedRoomNumber(null);
     showToast('Backup restored successfully');
+  };
+
+  // Rough Guest Planner Handlers
+  const handleSaveRoughEntry = (data: {
+    referenceName: string;
+    preferredCategory: string;
+    side: FamilySide;
+    roomHeadName: string;
+    otherGuestNames: string[];
+    estimatedHeadcount: number;
+    useManualHeadcount: boolean;
+    extraCotsRequired: number;
+    preferredFloor: FloorId | 'any';
+    notes: string;
+    priority: RoughPriority;
+  }) => {
+    const now = Date.now();
+    if (editingRoughEntry) {
+      setRoughEntries((prev) =>
+        prev.map((e) =>
+          e.id === editingRoughEntry.id
+            ? { ...e, ...data, updatedAt: now }
+            : e
+        )
+      );
+      setEditingRoughEntry(null);
+      showToast(`Updated "${data.referenceName}"`);
+    } else {
+      const nextOrder =
+        roughEntries.length > 0
+          ? Math.max(...roughEntries.map((e) => e.order)) + 1
+          : 0;
+      const newEntry: RoughEntry = {
+        id: `rough-${now}-${Math.random().toString(36).slice(2, 6)}`,
+        ...data,
+        status: 'not_allocated',
+        allocations: [],
+        order: nextOrder,
+        createdAt: now,
+        updatedAt: now,
+      };
+      setRoughEntries((prev) => [...prev, newEntry]);
+      showToast(`Added "${data.referenceName}" to Rough Planner`);
+    }
+  };
+
+  const handleDuplicateRoughEntry = (entry: RoughEntry) => {
+    const now = Date.now();
+    const nextOrder =
+      roughEntries.length > 0
+        ? Math.max(...roughEntries.map((e) => e.order)) + 1
+        : 0;
+    const copy: RoughEntry = {
+      ...entry,
+      id: `rough-${now}-${Math.random().toString(36).slice(2, 6)}`,
+      referenceName: `${entry.referenceName} (Copy)`,
+      status: 'not_allocated',
+      allocations: [],
+      order: nextOrder,
+      createdAt: now,
+      updatedAt: now,
+    };
+    setRoughEntries((prev) => [...prev, copy]);
+    showToast(`Duplicated "${entry.referenceName}"`);
+  };
+
+  const handleDeleteRoughEntry = (entry: RoughEntry) => {
+    setConfirmState({
+      open: true,
+      title: 'Delete Planning Entry',
+      message: `Remove "${entry.referenceName}" from the Rough Guest Planner? Any guests already confirmed in real rooms will remain untouched.`,
+      confirmLabel: 'Delete Entry',
+      danger: true,
+      onConfirm: () => {
+        setRoughEntries((prev) => prev.filter((e) => e.id !== entry.id));
+        setConfirmState((s) => ({ ...s, open: false }));
+        showToast(`Deleted "${entry.referenceName}"`);
+      },
+    });
+  };
+
+  const handleReorderRoughEntry = (entryId: string, direction: 'up' | 'down') => {
+    setRoughEntries((prev) => {
+      const sorted = [...prev].sort((a, b) => a.order - b.order);
+      const idx = sorted.findIndex((e) => e.id === entryId);
+      if (idx === -1) return prev;
+      const swapIdx = direction === 'up' ? idx - 1 : idx + 1;
+      if (swapIdx < 0 || swapIdx >= sorted.length) return prev;
+      const tempOrder = sorted[idx].order;
+      sorted[idx] = { ...sorted[idx], order: sorted[swapIdx].order };
+      sorted[swapIdx] = { ...sorted[swapIdx], order: tempOrder };
+      return sorted;
+    });
+  };
+
+  const confirmAllocationSplits = (
+    entry: RoughEntry,
+    splits: ManualRoomSplit[],
+    existingGuests: Guest[],
+    existingRooms: Record<string, RoomConfig>
+  ): {
+    newGuests: Guest[];
+    roomUpdates: Record<string, Partial<RoomConfig>>;
+    updatedEntry: RoughEntry;
+  } => {
+    const now = Date.now();
+    const existingNamesLower = new Set(
+      existingGuests.map((g) => g.fullName.trim().toLowerCase())
+    );
+
+    // Build ordered pool of names: Room Head first, then otherGuestNames
+    const alreadyAssignedNames = new Set(
+      entry.allocations.flatMap((a) => a.assignedNames.map((n) => n.toLowerCase()))
+    );
+    const pendingNamedList: { name: string; isHead: boolean }[] = [];
+    if (
+      entry.roomHeadName.trim() &&
+      !alreadyAssignedNames.has(entry.roomHeadName.trim().toLowerCase())
+    ) {
+      pendingNamedList.push({ name: entry.roomHeadName.trim(), isHead: true });
+    }
+    for (const n of entry.otherGuestNames) {
+      if (n.trim() && !alreadyAssignedNames.has(n.trim().toLowerCase())) {
+        pendingNamedList.push({ name: n.trim(), isHead: false });
+      }
+    }
+
+    let nameCursor = 0;
+    const newGuests: Guest[] = [];
+    const roomUpdates: Record<string, Partial<RoomConfig>> = {};
+    const newAllocRecords = [...entry.allocations];
+
+    for (const split of splits) {
+      const targetRoom = existingRooms[split.roomNumber];
+      if (!targetRoom) continue;
+
+      if (split.extraCotsUsed > 0) {
+        const currentExtra = Math.max(0, targetRoom.extraCots || 0);
+        const maxExtra = Math.max(0, targetRoom.maxExtraCots ?? 2);
+        roomUpdates[split.roomNumber] = {
+          extraCots: Math.min(maxExtra, currentExtra + split.extraCotsUsed),
+        };
+      }
+
+      const assignedNamesHere: string[] = [];
+      let countRemaining = split.assignedCount;
+
+      while (countRemaining > 0 && nameCursor < pendingNamedList.length) {
+        const person = pendingNamedList[nameCursor++];
+        assignedNamesHere.push(person.name);
+        if (!existingNamesLower.has(person.name.toLowerCase())) {
+          existingNamesLower.add(person.name.toLowerCase());
+          newGuests.push({
+            id: `g-${now}-${Math.random().toString(36).slice(2, 7)}`,
+            fullName: person.name,
+            mobile: '',
+            accompanyingCount: 0,
+            side: entry.side,
+            notes: entry.notes
+              ? `${entry.referenceName}: ${entry.notes}`
+              : `From Rough Planner: ${entry.referenceName}`,
+            roomNumber: split.roomNumber,
+            createdAt: now,
+            isRoomHead: person.isHead,
+            sourceRoughEntryId: entry.id,
+          });
+        }
+        countRemaining--;
+      }
+
+      // If headcount is larger than listed names (incomplete list), add a single grouped placeholder
+      if (countRemaining > 0) {
+        const placeholderName = `${entry.referenceName} Guest`;
+        assignedNamesHere.push(`${placeholderName} (${countRemaining})`);
+        newGuests.push({
+          id: `g-${now}-${Math.random().toString(36).slice(2, 7)}`,
+          fullName: placeholderName,
+          mobile: '',
+          accompanyingCount: Math.max(0, countRemaining - 1),
+          side: entry.side,
+          notes: entry.notes
+            ? `${entry.referenceName}: ${entry.notes}`
+            : `From Rough Planner: ${entry.referenceName}`,
+          roomNumber: split.roomNumber,
+          createdAt: now,
+          isRoomHead: assignedNamesHere.length === 1 && !entry.roomHeadName,
+          sourceRoughEntryId: entry.id,
+        });
+      }
+
+      newAllocRecords.push({
+        roomNumber: split.roomNumber,
+        assignedCount: split.assignedCount,
+        extraCotsUsed: split.extraCotsUsed,
+        assignedNames: assignedNamesHere,
+        confirmedAt: now,
+      });
+    }
+
+    const totalAssignedNow = newAllocRecords.reduce(
+      (s, a) => s + a.assignedCount,
+      0
+    );
+
+    const updatedEntry: RoughEntry = {
+      ...entry,
+      allocations: newAllocRecords,
+      status:
+        totalAssignedNow >= entry.estimatedHeadcount
+          ? 'allocated'
+          : 'partially_allocated',
+      updatedAt: now,
+    };
+
+    return { newGuests, roomUpdates, updatedEntry };
+  };
+
+  const handleConfirmManualAllocation = (
+    entry: RoughEntry,
+    splits: ManualRoomSplit[]
+  ) => {
+    const { newGuests, roomUpdates, updatedEntry } = confirmAllocationSplits(
+      entry,
+      splits,
+      guests,
+      rooms
+    );
+
+    if (newGuests.length > 0) {
+      setGuests((prev) => [...newGuests, ...prev]);
+    }
+    if (Object.keys(roomUpdates).length > 0) {
+      setRooms((prev) => {
+        const next = { ...prev };
+        for (const [rn, upd] of Object.entries(roomUpdates)) {
+          if (next[rn]) next[rn] = { ...next[rn], ...upd };
+        }
+        return next;
+      });
+    }
+    setRoughEntries((prev) =>
+      prev.map((e) => (e.id === updatedEntry.id ? updatedEntry : e))
+    );
+    showToast(
+      `Confirmed allocation for "${entry.referenceName}" into ${splits
+        .map((s) => `Room ${s.roomNumber}`)
+        .join(', ')}`
+    );
+  };
+
+  const handleApplyAutoSuggestions = (suggestions: AutoSuggestion[]) => {
+    let runningGuests = [...guests];
+    let runningRooms = { ...rooms };
+    const updatedMap = new Map<string, RoughEntry>();
+    let appliedCount = 0;
+
+    for (const s of suggestions) {
+      if (s.status === 'accepted' && s.suggestedRoomNumber) {
+        const alreadyAssigned = s.entry.allocations.reduce(
+          (sum, a) => sum + a.assignedCount,
+          0
+        );
+        const needed = Math.max(1, s.entry.estimatedHeadcount - alreadyAssigned);
+        const { newGuests, roomUpdates, updatedEntry } = confirmAllocationSplits(
+          s.entry,
+          [
+            {
+              roomNumber: s.suggestedRoomNumber,
+              assignedCount: needed,
+              extraCotsUsed: s.extraCotsUsed,
+            },
+          ],
+          runningGuests,
+          runningRooms
+        );
+        runningGuests = [...newGuests, ...runningGuests];
+        for (const [rn, upd] of Object.entries(roomUpdates)) {
+          if (runningRooms[rn]) {
+            runningRooms[rn] = { ...runningRooms[rn], ...upd };
+          }
+        }
+        updatedMap.set(updatedEntry.id, updatedEntry);
+        appliedCount++;
+      } else if (s.status === 'needs_review') {
+        updatedMap.set(s.entry.id, {
+          ...s.entry,
+          status: 'needs_review',
+          updatedAt: Date.now(),
+        });
+      }
+    }
+
+    setGuests(runningGuests);
+    setRooms(runningRooms);
+    setRoughEntries((prev) => prev.map((e) => updatedMap.get(e.id) ?? e));
+    showToast(
+      `Applied ${appliedCount} automatic room ${
+        appliedCount === 1 ? 'allocation' : 'allocations'
+      }`
+    );
   };
 
   const openRoomByNumber = (roomNumber: string) => {
@@ -750,6 +1094,10 @@ export function App() {
                 label: `All Rooms (${stats.totalRooms})`,
               },
               {
+                id: 'rough_planner',
+                label: `Rough Guest Planner (${roughEntries.length})`,
+              },
+              {
                 id: 'bride',
                 label: `Bride's Side (${stats.brideHeadcount})`,
               },
@@ -802,6 +1150,29 @@ export function App() {
             selectedRoomNumber={selectedRoomNumber}
             onSelectRoom={(rn) => setSelectedRoomNumber(rn)}
             onOpenAddRoom={() => setShowAddRoomModal(true)}
+          />
+        )}
+
+        {activeTab === 'rough_planner' && (
+          <RoughPlannerView
+            entries={roughEntries}
+            rooms={rooms}
+            guests={guests}
+            customCategories={customCategories}
+            onOpenNewEntry={() => {
+              setEditingRoughEntry(null);
+              setShowRoughEntryModal(true);
+            }}
+            onEditEntry={(entry) => {
+              setEditingRoughEntry(entry);
+              setShowRoughEntryModal(true);
+            }}
+            onDuplicateEntry={handleDuplicateRoughEntry}
+            onDeleteEntry={handleDeleteRoughEntry}
+            onReorderEntry={handleReorderRoughEntry}
+            onManualAllocate={(entry) => setManualAllocateEntry(entry)}
+            onOpenAutoAllocate={() => setShowAutoAllocateModal(true)}
+            onOpenRoom={openRoomByNumber}
           />
         )}
 
@@ -896,6 +1267,36 @@ export function App() {
         guests={guests}
         onClose={() => setShowExportModal(false)}
         onExportComplete={(msg) => showToast(msg)}
+      />
+
+      {/* Rough Guest Planner Modals */}
+      <RoughEntryModal
+        open={showRoughEntryModal}
+        editingEntry={editingRoughEntry}
+        customCategories={customCategories}
+        onClose={() => {
+          setShowRoughEntryModal(false);
+          setEditingRoughEntry(null);
+        }}
+        onSave={handleSaveRoughEntry}
+      />
+
+      <ManualAllocateModal
+        open={manualAllocateEntry !== null}
+        entry={manualAllocateEntry}
+        rooms={rooms}
+        guests={guests}
+        onClose={() => setManualAllocateEntry(null)}
+        onConfirm={handleConfirmManualAllocation}
+      />
+
+      <AutoAllocateModal
+        open={showAutoAllocateModal}
+        entries={roughEntries}
+        rooms={rooms}
+        guests={guests}
+        onClose={() => setShowAutoAllocateModal(false)}
+        onApplySuggestions={handleApplyAutoSuggestions}
       />
 
       {/* Confirmation Modal */}

@@ -18,10 +18,14 @@ export function getRoomOccupancy(guests: Guest[], roomNumber: string): number {
   );
 }
 
+export function getEffectiveCapacity(room: RoomConfig): number {
+  return room.maxCapacity + Math.max(0, room.extraCots || 0);
+}
+
 export function getRoomStatus(room: RoomConfig, occupancy: number): RoomStatus {
   if (room.isBlocked) return 'blocked';
   if (occupancy <= 0) return 'available';
-  if (occupancy >= room.maxCapacity) return 'occupied';
+  if (occupancy >= getEffectiveCapacity(room)) return 'occupied';
   return 'partial';
 }
 

@@ -39,7 +39,12 @@ export function BackupModal({
   const [restoreError, setRestoreError] = useState<string | null>(null);
   const [pendingRestore, setPendingRestore] = useState<{
     data: AppBackupData;
-    summary: { roomCount: number; guestCount: number; exportedAt: string };
+    summary: {
+      roomCount: number;
+      guestCount: number;
+      roughCount: number;
+      exportedAt: string;
+    };
   } | null>(null);
 
   if (!open) return null;
@@ -200,8 +205,9 @@ export function BackupModal({
                   </h4>
                   <p className="mt-0.5 text-xs text-[#7A5912]">
                     This backup contains{' '}
-                    <strong>{pendingRestore.summary.roomCount} rooms</strong> and{' '}
-                    <strong>{pendingRestore.summary.guestCount} guests</strong>{' '}
+                    <strong>{pendingRestore.summary.roomCount} rooms</strong>,{' '}
+                    <strong>{pendingRestore.summary.guestCount} guests</strong>, and{' '}
+                    <strong>{pendingRestore.summary.roughCount} rough planner entries</strong>{' '}
                     (exported{' '}
                     {new Date(pendingRestore.summary.exportedAt).toLocaleString()}).
                     Restoring will replace your current data.

@@ -1,5 +1,5 @@
 import { createInitialRooms } from '../data/floorPlan';
-import { AppBackupData, Guest, RoomConfig } from '../types';
+import { AppBackupData, Guest, RoomConfig, RoughEntry } from '../types';
 
 export const STORAGE_KEY = 'sonar_bangla_wedding_allocation_v1';
 const IDB_NAME = 'sonar_bangla_wedding_db';
@@ -11,6 +11,7 @@ export interface PersistedState {
   guests: Guest[];
   customCategories: string[];
   deletedRooms: string[];
+  roughEntries: RoughEntry[];
   updatedAt?: string;
 }
 
@@ -49,6 +50,7 @@ export function loadFromLocalStorage(): PersistedState | null {
         ? parsed.customCategories
         : [],
       deletedRooms,
+      roughEntries: Array.isArray(parsed.roughEntries) ? parsed.roughEntries : [],
       updatedAt: parsed.updatedAt,
     };
   } catch {
@@ -136,6 +138,7 @@ export async function loadFromIndexedDB(): Promise<PersistedState | null> {
         ? result.customCategories
         : [],
       deletedRooms,
+      roughEntries: Array.isArray(result.roughEntries) ? result.roughEntries : [],
       updatedAt: result.updatedAt,
     };
   } catch {
@@ -152,6 +155,7 @@ export function validateBackupData(
       summary: {
         roomCount: number;
         guestCount: number;
+        roughCount: number;
         exportedAt: string;
       };
     }
@@ -198,6 +202,7 @@ export function validateBackupData(
         ? parsed.customCategories
         : [],
       deletedRooms,
+      roughEntries: Array.isArray(parsed.roughEntries) ? parsed.roughEntries : [],
     };
 
     return {
@@ -206,6 +211,7 @@ export function validateBackupData(
       summary: {
         roomCount: Object.keys(mergedRooms).length,
         guestCount: parsed.guests.length,
+        roughCount: validated.roughEntries?.length ?? 0,
         exportedAt: validated.exportedAt,
       },
     };

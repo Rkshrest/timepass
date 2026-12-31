@@ -13,6 +13,8 @@ export interface Guest {
   notes: string;
   roomNumber: string | null;
   createdAt: number;
+  isRoomHead?: boolean;
+  sourceRoughEntryId?: string;
 }
 
 export interface RoomConfig {
@@ -20,9 +22,47 @@ export interface RoomConfig {
   floor: FloorId;
   category: string;
   maxCapacity: number;
+  extraCots?: number;
+  maxExtraCots?: number;
   isBlocked: boolean;
   notes: string;
   isCustom?: boolean;
+}
+
+export type RoughPriority = 'high' | 'medium' | 'low';
+
+export type RoughStatus =
+  | 'not_allocated'
+  | 'partially_allocated'
+  | 'allocated'
+  | 'needs_review';
+
+export interface RoughAllocationRecord {
+  roomNumber: string;
+  assignedCount: number;
+  extraCotsUsed: number;
+  assignedNames: string[];
+  confirmedAt: number;
+}
+
+export interface RoughEntry {
+  id: string;
+  referenceName: string;
+  preferredCategory: string;
+  side: FamilySide;
+  roomHeadName: string;
+  otherGuestNames: string[];
+  estimatedHeadcount: number;
+  useManualHeadcount: boolean;
+  extraCotsRequired: number;
+  preferredFloor: FloorId | 'any';
+  notes: string;
+  priority: RoughPriority;
+  status: RoughStatus;
+  allocations: RoughAllocationRecord[];
+  order: number;
+  createdAt: number;
+  updatedAt: number;
 }
 
 export type FloorSlot =
@@ -53,4 +93,5 @@ export interface AppBackupData {
   guests: Guest[];
   customCategories: string[];
   deletedRooms?: string[];
+  roughEntries?: RoughEntry[];
 }

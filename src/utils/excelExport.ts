@@ -6,6 +6,7 @@ import {
 } from '../data/floorPlan';
 import { FamilySide, FloorId, Guest, RoomConfig } from '../types';
 import {
+  getEffectiveCapacity,
   getGuestHeadcount,
   getRoomGuests,
   getRoomOccupancy,
@@ -204,6 +205,8 @@ export function buildExportSheets(
         }
 
         const totalOccupancy = getRoomOccupancy(guests, rn);
+        const effectiveCap = getEffectiveCapacity(room);
+        const extraCots = Math.max(0, room.extraCots || 0);
         const sideOccupancy = sideRoomGuests.reduce(
           (sum, g) => sum + getGuestHeadcount(g),
           0
@@ -215,7 +218,7 @@ export function buildExportSheets(
           status === 'blocked'
             ? 'Unavailable / Blocked'
             : status === 'occupied'
-            ? totalOccupancy > room.maxCapacity
+            ? totalOccupancy > effectiveCap
               ? 'Over Capacity'
               : 'Full'
             : status === 'partial'
@@ -227,7 +230,9 @@ export function buildExportSheets(
           'Room Number': room.roomNumber,
           'Room Type': room.isCustom ? 'Custom' : 'Original',
           'Room Category': room.category,
-          'Max Capacity': room.maxCapacity,
+          'Normal Capacity': room.maxCapacity,
+          'Extra Cots': extraCots,
+          'Effective Capacity': effectiveCap,
           'Total Room Occupancy': totalOccupancy,
           ...(options.side !== 'all'
             ? { [`${getSideLabel(options.side)} Headcount`]: sideOccupancy }
@@ -390,6 +395,7 @@ export function buildExportSheets(
         let occupied = 0;
         let blocked = 0;
         let headcount = 0;
+        let extraCotsTotal = 0;
 
         for (const room of floorRooms) {
           const roomGuests = getRoomGuests(guests, room.roomNumber);
@@ -400,6 +406,7 @@ export function buildExportSheets(
             continue;
           }
           totalRooms++;
+          extraCotsTotal += Math.max(0, room.extraCots || 0);
           const occ = getRoomOccupancy(guests, room.roomNumber);
           const relevantOcc =
             options.side === 'all'
@@ -422,6 +429,7 @@ export function buildExportSheets(
           'Partially Occupied': partial,
           Full: occupied,
           'Unavailable / Blocked': blocked,
+          'Extra Cots': extraCotsTotal,
           'Total Guests (Headcount)': headcount,
         };
       });
